@@ -112,6 +112,38 @@ public class UserRackAdminController extends BaseController {
 		});
 	}
 
+	/**
+	 * Contenu d'un document reçu par le compte, pour que le super-admin le consulte depuis la
+	 * liste. Toujours servi en pièce jointe ; c'est le dashboard qui décide de l'afficher en ligne.
+	 */
+	@Get("/admin/user/:userId/document/:id")
+	@SecuredAction(value = "", type = ActionType.AUTHENTICATED)
+	public void getUserRack(final HttpServerRequest request) {
+		final String userId = request.params().get("userId");
+		final String id = request.params().get("id");
+		UserUtils.getUserInfos(eb, request, user -> {
+			if (!isSuperAdmin(user)) { unauthorized(request); return; }
+			final JsonObject query;
+			try {
+				query = receivedBy(userId);
+			} catch (IllegalArgumentException e) {
+				badRequest(request, e.getMessage());
+				return;
+			}
+			if (id == null || id.trim().isEmpty()) { badRequest(request, "document.id.required"); return; }
+			query.put("_id", id);
+			mongo.findOne(Rack.RACK_COLLECTION, query, res -> {
+				final JsonObject rack = "ok".equals(res.body().getString("status"))
+						? res.body().getJsonObject("result") : null;
+				final String file = rack == null ? null : rack.getString("file");
+				if (file == null || file.trim().isEmpty()) { notFound(request); return; }
+				log.info("[Rack] Consultation du document " + id + " de " + userId + " par " + user.getUserId());
+				request.response().putHeader("X-Content-Type-Options", "nosniff");
+				storage.sendFile(file, rack.getString("name"), request, false, rack.getJsonObject("metadata"));
+			});
+		});
+	}
+
 	@Delete("/admin/user/:userId/documents")
 	@SecuredAction(value = "", type = ActionType.AUTHENTICATED)
 	public void deleteUserRacks(final HttpServerRequest request) {
