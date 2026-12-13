@@ -94,6 +94,8 @@ public class RackController extends MongoDbControllerHelper {
 	private final static String QUOTA_BUS_ADDRESS = "org.entcore.workspace.quota";
 	private final static String WORKSPACE_NAME = "WORKSPACE";
 	private final static String WORKSPACE_COLLECTION ="documents";
+	/** Action de lecture d'un document dans les partages du workspace (forme stockée en base : points → tirets). */
+	private final static String WORKSPACE_READ_ACTION = "org-entcore-workspace-controllers-WorkspaceController|getDocument";
 	private final static Logger logger = LoggerFactory.getLogger(RackController.class);
 
 	private final DateFormat dateFormat = new SimpleDateFormat("yyyy-MM-dd'T'HH:mmZ");
@@ -212,138 +214,265 @@ public class RackController extends MongoDbControllerHelper {
 						}
 
 						String[] userIds = users.split(",");
-
-						final AtomicInteger countdown = new AtomicInteger(userIds.length);
-						final AtomicInteger success = new AtomicInteger(0);
-						final AtomicInteger failure = new AtomicInteger(0);
-
-						/* Final handler - called after each attempt */
-						final Handler<Boolean> finalHandler = new Handler<Boolean>() {
-							@Override
-							public void handle(Boolean event) {
-								if(event == null || !event)
-									failure.addAndGet(1);
-								else
-									success.addAndGet(1);
-								if(countdown.decrementAndGet() == 0){
-									JsonObject result = new JsonObject();
-									result.put("success", success.get());
-									result.put("failure", failure.get());
-									renderJson(request, result);
-									eventHelper.onCreateResource(request, RESOURCE_NAME);
-								}
-							}
-						};
-
+						final Handler<Boolean> finalHandler = depositsResultHandler(request, userIds.length);
 						for(final String to : userIds){
-							/* Query user and check existence */
-							String query =
-									"MATCH (n:User) " +
-									"WHERE n.id = $id " +
-									"RETURN count(n) as nb, n.displayName as username";
-							Map<String, Object> params = new HashMap<>();
-							params.put("id", to);
-
-							Handler<Message<JsonObject>> existenceHandler = new Handler<Message<JsonObject>>(){
-								@Override
-								public void handle(Message<JsonObject> res) {
-									JsonArray result = res.body().getJsonArray("result");
-
-									if (!"ok".equals(res.body().getString("status")) ||
-											1 != result.size() ||
-											1 != result.getJsonObject(0).getInteger("nb")) {
-										finalHandler.handle(false);
-										return;
-									}
-
-									/* Pre write rack document fields */
-									final JsonObject doc = new JsonObject();
-									doc.put("to", to);
-									doc.put("toName", result.getJsonObject(0).getString("username"));
-									doc.put("from", userInfos.getUserId());
-									doc.put("fromName", userInfos.getUsername());
-									String now = dateFormat.format(new Date());
-									doc.put("sent", now);
-
-									/* Rack collection saving */
-									final Handler<JsonObject> rackSaveHandler = new Handler<JsonObject>() {
-										@Override
-										public void handle(JsonObject uploaded) {
-											if (uploaded == null || !"ok".equals(uploaded.getString("status"))) {
-												finalHandler.handle(false);
-											} else {
-												addAfterUpload(uploaded.put("metadata", metadata),
-														doc,
-														request.params().get("name"),
-														request.params().get("application"),
-														request.params().getAll("thumbnail"),
-														new Handler<Message<JsonObject>>() {
-															@Override
-															public void handle(Message<JsonObject> res) {
-																if ("ok".equals(res.body().getString("status"))) {
-																	JsonObject params = new JsonObject()
-																		.put("uri", "/userbook/annuaire#" + doc.getString("from"))
-																		.put("resourceUri", pathPrefix)
-																		.put("username", doc.getString("fromName"))
-																		.put("documentName", doc.getString("name"));
-																	List<String> receivers = new ArrayList<>();
-																	receivers.add(doc.getString("to"));
-
-                                                                    JsonObject pushNotif = new JsonObject()
-                                                                            .put("title", "rack.push.notif.rack-post")
-                                                                            .put("body", I18n.getInstance()
-                                                                                    .translate(
-                                                                                            "rack.push.notif.rack-post.body",
-                                                                                            getHost(request),
-                                                                                            I18n.acceptLanguage(request),
-                                                                                            doc.getString("fromName"),
-                                                                                            doc.getString("name")
-                                                                                    ));
-                                                                    params.put("pushNotif", pushNotif);
-
-																	timelineHelper.notifyTimeline(request,
-																			"rack.rack-post", userInfos, receivers,
-																			userInfos.getUserId() + System.currentTimeMillis() + "postrack", null, params, true);
-																	finalHandler.handle(true);
-																} else {
-																	finalHandler.handle(false);
-																}
-															}
-														});
-											}
-										}
-									};
-
-									/* Get user quota & check */
-									getUserQuota(to, new Handler<JsonObject>() {
-										@Override
-										public void handle(JsonObject j) {
-											if(j == null || "error".equals(j.getString("status"))){
-												finalHandler.handle(false);
-												return;
-											}
-
-											long emptySize = 0l;
-											long quota = j.getLong("quota", 0l);
-											long storage = j.getLong("storage", 0l);
-											emptySize = quota - storage;
-											if (emptySize < metadata.getLong("size", 0l)) {
-												finalHandler.handle(false);
-												return;
-											}
-											//Save file
-											RackController.this.storage.writeBuffer(fileBuffer, metadata.getString("content-type"), metadata.getString("name"), rackSaveHandler);
-										}
-									});
-
-								}
-							};
-							Neo4j.getInstance().execute(query, params, existenceHandler);
+							depositToUser(request, userInfos, to, metadata,
+									saved -> RackController.this.storage.writeBuffer(fileBuffer,
+											metadata.getString("content-type"), metadata.getString("name"), saved),
+									request.params().get("name"),
+									request.params().get("application"),
+									request.params().getAll("thumbnail"),
+									finalHandler);
 						}
 					}
 				});
 			}
 		});
+	}
+
+	/**
+	 * Dépose dans le casier d'autres utilisateurs des documents de l'espace documentaire de l'expéditeur.
+	 * Corps JSON : { "ids": [identifiants de documents de l'espace], "users": [identifiants des destinataires] }.
+	 * Chaque document doit être lisible par l'expéditeur (il en est le propriétaire, ou un partage lui donne
+	 * la lecture) ; sinon rien n'est déposé (403). Le fichier est copié dans le stockage pour chaque
+	 * destinataire : le dépôt survit à la suppression du document source. Même droit que le dépôt d'un
+	 * fichier de l'ordinateur ({@link #postRack}) : réponse { success, failure } comptée par document et
+	 * par destinataire.
+	 * Ex. : une élève dépose la vidéo produite dans l'application Vidéo dans le casier de sa maîtresse.
+	 */
+	@Post("/workspace")
+	@SecuredAction(value = send, right = "fr.wseduc.rack.controllers.RackController|postRack")
+	public void postRackFromWorkspace(final HttpServerRequest request) {
+		UserUtils.getUserInfos(eb, request, userInfos -> {
+			if (userInfos == null) {
+				unauthorized(request);
+				return;
+			}
+			RequestUtils.bodyToJson(request, pathPrefix + "postRackFromWorkspace", body -> {
+				final Set<String> documentIds = new LinkedHashSet<>(stringList(body.getJsonArray("ids")));
+				final Set<String> userIds = new LinkedHashSet<>(stringList(body.getJsonArray("users")));
+				if (documentIds.isEmpty() || userIds.isEmpty()) {
+					badRequest(request);
+					return;
+				}
+				findReadableWorkspaceDocuments(userInfos, documentIds, documents -> {
+					if (documents == null) {
+						renderError(request);
+						return;
+					}
+					if (documents.size() != documentIds.size()) {
+						forbidden(request, "rack.workspace.document.not.readable");
+						return;
+					}
+					final Handler<Boolean> finalHandler =
+							depositsResultHandler(request, documents.size() * userIds.size());
+					for (Object o : documents) {
+						final JsonObject source = (JsonObject) o;
+						final String file = source.getString("file");
+						final JsonObject metadata = source.getJsonObject("metadata", new JsonObject()).copy();
+						validateFile(metadata, valid -> {
+							for (final String to : userIds) {
+								if (!valid || file == null || file.trim().isEmpty()) {
+									finalHandler.handle(false);
+									continue;
+								}
+								depositToUser(request, userInfos, to, metadata,
+										copied -> RackController.this.storage.copyFile(file, copied),
+										source.getString("name"), null, null, finalHandler);
+							}
+						});
+					}
+				});
+			});
+		});
+	}
+
+	/**
+	 * Documents (fichiers, hors corbeille) parmi {@code ids} que l'utilisateur a le droit de lire dans
+	 * l'espace documentaire : il en est le propriétaire, ou un partage hérité (direct ou par un dossier)
+	 * lui donne l'action de lecture du workspace, pour lui-même ou pour l'un de ses groupes. Même règle
+	 * que le contrôle de lecture du workspace (WorkspaceResourcesProvider#authorizeGetDocument), sans les
+	 * documents publics ou protégés d'autrui. Renvoie null en cas d'erreur Mongo.
+	 */
+	private void findReadableWorkspaceDocuments(final UserInfos user, final Set<String> ids,
+			final Handler<JsonArray> handler) {
+		final List<Bson> readers = new ArrayList<>();
+		readers.add(and(eq("userId", user.getUserId()), eq(WORKSPACE_READ_ACTION, true)));
+		if (user.getGroupsIds() != null) {
+			for (String groupId : user.getGroupsIds()) {
+				readers.add(and(eq("groupId", groupId), eq(WORKSPACE_READ_ACTION, true)));
+			}
+		}
+		final Bson query = and(
+				in("_id", ids),
+				eq("eType", "file"),
+				ne("deleted", true),
+				or(eq("owner", user.getUserId()), elemMatch("inheritedShares", or(readers))));
+		final JsonObject keys = new JsonObject().put("name", 1).put("file", 1).put("metadata", 1);
+		mongo.find(WORKSPACE_COLLECTION, MongoQueryBuilder.build(query), null, keys, res -> {
+			if ("ok".equals(res.body().getString("status"))) {
+				handler.handle(res.body().getJsonArray("results", new JsonArray()));
+			} else {
+				logger.error("[postRackFromWorkspace] Error while reading workspace documents: " + res.body());
+				handler.handle(null);
+			}
+		});
+	}
+
+	private void validateFile(final JsonObject metadata, final Handler<Boolean> handler) {
+		if (storage.getValidator() == null) {
+			handler.handle(true);
+			return;
+		}
+		storage.getValidator().process(metadata, new JsonObject(), ar -> handler.handle(ar.succeeded()));
+	}
+
+	private static List<String> stringList(final JsonArray array) {
+		final List<String> values = new ArrayList<>();
+		if (array != null) {
+			for (Object value : array) {
+				if (value instanceof String && !((String) value).trim().isEmpty()) {
+					values.add((String) value);
+				}
+			}
+		}
+		return values;
+	}
+
+	/**
+	 * Agrège le résultat de {@code expected} tentatives de dépôt et répond { success, failure } après la
+	 * dernière.
+	 */
+	private Handler<Boolean> depositsResultHandler(final HttpServerRequest request, final int expected) {
+		final AtomicInteger countdown = new AtomicInteger(expected);
+		final AtomicInteger success = new AtomicInteger(0);
+		final AtomicInteger failure = new AtomicInteger(0);
+		return event -> {
+			if(event == null || !event)
+				failure.addAndGet(1);
+			else
+				success.addAndGet(1);
+			if(countdown.decrementAndGet() == 0){
+				JsonObject result = new JsonObject();
+				result.put("success", success.get());
+				result.put("failure", failure.get());
+				renderJson(request, result);
+				eventHelper.onCreateResource(request, RESOURCE_NAME);
+			}
+		};
+	}
+
+	/**
+	 * Dépose un fichier dans le casier de {@code to} : vérifie que le destinataire existe et que son quota
+	 * le permet, écrit le fichier en stockage par {@code fileWriter} (copie propre au destinataire),
+	 * enregistre le document puis notifie le destinataire. {@code done} reçoit true si le dépôt a abouti.
+	 */
+	private void depositToUser(final HttpServerRequest request, final UserInfos userInfos, final String to,
+			final JsonObject metadata, final Handler<Handler<JsonObject>> fileWriter, final String name,
+			final String application, final List<String> thumbs, final Handler<Boolean> done) {
+		/* Query user and check existence */
+		String query =
+				"MATCH (n:User) " +
+				"WHERE n.id = $id " +
+				"RETURN count(n) as nb, n.displayName as username";
+		Map<String, Object> params = new HashMap<>();
+		params.put("id", to);
+
+		Handler<Message<JsonObject>> existenceHandler = new Handler<Message<JsonObject>>(){
+			@Override
+			public void handle(Message<JsonObject> res) {
+				JsonArray result = res.body().getJsonArray("result");
+
+				if (!"ok".equals(res.body().getString("status")) ||
+						1 != result.size() ||
+						1 != result.getJsonObject(0).getInteger("nb")) {
+					done.handle(false);
+					return;
+				}
+
+				/* Pre write rack document fields */
+				final JsonObject doc = new JsonObject();
+				doc.put("to", to);
+				doc.put("toName", result.getJsonObject(0).getString("username"));
+				doc.put("from", userInfos.getUserId());
+				doc.put("fromName", userInfos.getUsername());
+				String now = dateFormat.format(new Date());
+				doc.put("sent", now);
+
+				/* Rack collection saving */
+				final Handler<JsonObject> rackSaveHandler = new Handler<JsonObject>() {
+					@Override
+					public void handle(JsonObject uploaded) {
+						if (uploaded == null || !"ok".equals(uploaded.getString("status"))) {
+							done.handle(false);
+						} else {
+							addAfterUpload(uploaded.put("metadata", metadata),
+									doc,
+									name,
+									application,
+									thumbs,
+									new Handler<Message<JsonObject>>() {
+										@Override
+										public void handle(Message<JsonObject> res) {
+											if ("ok".equals(res.body().getString("status"))) {
+												JsonObject params = new JsonObject()
+													.put("uri", "/userbook/annuaire#" + doc.getString("from"))
+													.put("resourceUri", pathPrefix)
+													.put("username", doc.getString("fromName"))
+													.put("documentName", doc.getString("name"));
+												List<String> receivers = new ArrayList<>();
+												receivers.add(doc.getString("to"));
+
+                                                JsonObject pushNotif = new JsonObject()
+                                                        .put("title", "rack.push.notif.rack-post")
+                                                        .put("body", I18n.getInstance()
+                                                                .translate(
+                                                                        "rack.push.notif.rack-post.body",
+                                                                        getHost(request),
+                                                                        I18n.acceptLanguage(request),
+                                                                        doc.getString("fromName"),
+                                                                        doc.getString("name")
+                                                                ));
+                                                params.put("pushNotif", pushNotif);
+
+												timelineHelper.notifyTimeline(request,
+														"rack.rack-post", userInfos, receivers,
+														userInfos.getUserId() + System.currentTimeMillis() + "postrack", null, params, true);
+												done.handle(true);
+											} else {
+												done.handle(false);
+											}
+										}
+									});
+						}
+					}
+				};
+
+				/* Get user quota & check */
+				getUserQuota(to, new Handler<JsonObject>() {
+					@Override
+					public void handle(JsonObject j) {
+						if(j == null || "error".equals(j.getString("status"))){
+							done.handle(false);
+							return;
+						}
+
+						long emptySize = 0l;
+						long quota = j.getLong("quota", 0l);
+						long storage = j.getLong("storage", 0l);
+						emptySize = quota - storage;
+						if (emptySize < metadata.getLong("size", 0l)) {
+							done.handle(false);
+							return;
+						}
+						//Save file
+						fileWriter.handle(rackSaveHandler);
+					}
+				});
+
+			}
+		};
+		Neo4j.getInstance().execute(query, params, existenceHandler);
 	}
 
 	private Handler<HttpServerFileUpload> getUploadHandler(final Buffer fileBuffer, final JsonObject metadata, final HttpServerRequest request) {

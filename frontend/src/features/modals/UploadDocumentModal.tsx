@@ -1,4 +1,4 @@
-import { Fragment } from "react";
+import { Fragment, useState } from "react";
 import {
   Modal,
   Button,
@@ -6,12 +6,17 @@ import {
   Combobox,
   Dropzone,
 } from "@open-ent/react";
+import { Workspace } from "@open-ent/react/multimedia";
+import { IconFolder } from "@open-ent/react/icons";
+import { odeServices, type WorkspaceElement } from "@open-ent/client";
+import { customSize } from "@open-ent/utilities";
 import { useTranslation } from "react-i18next";
 import { createPortal } from "react-dom";
 import { useUploadActions } from "./hooks/useUploadActions";
 import { UploadFilesDropzone } from "./components/UploadFilesDropzone";
 import { SelectedRecipientItem } from "./components/SelectedRecipientItem";
 import { NoRecipientItem } from "./components/NoRecipientItem";
+import { DepositFileCard } from "./components/DepositFileCard";
 import type { RecipientOption } from "./hooks/useUploadSearch";
 
 const acceptedTypes = () => ["*"];
@@ -30,6 +35,9 @@ export const UploadDocumentModal = () => {
     handleAddRecipient,
     isFormValid,
     handleFilesChange,
+    workspaceDocuments,
+    addWorkspaceDocuments,
+    removeWorkspaceDocument,
     selectedRecipients,
     handleRemoveRecipient,
     handleSubmit,
@@ -37,22 +45,102 @@ export const UploadDocumentModal = () => {
     isLoading,
   } = useUploadActions();
 
+  // Choix dans l'espace documentaire : la fenêtre affiche le sélecteur du socle à la place du
+  // formulaire (pas de seconde modale, qui fermerait la première au clic). Le formulaire reste
+  // monté, masqué, pour garder les fichiers de l'ordinateur déjà ajoutés.
+  const [isPickingWorkspace, setIsPickingWorkspace] = useState(false);
+  const [pendingWorkspaceDocuments, setPendingWorkspaceDocuments] = useState<
+    WorkspaceElement[]
+  >([]);
+
+  const openWorkspacePicker = () => {
+    setPendingWorkspaceDocuments([]);
+    setIsPickingWorkspace(true);
+  };
+  const closeWorkspacePicker = () => {
+    setPendingWorkspaceDocuments([]);
+    setIsPickingWorkspace(false);
+  };
+  const confirmWorkspacePicker = () => {
+    addWorkspaceDocuments(
+      pendingWorkspaceDocuments.filter((doc) => doc.eType === "file"),
+    );
+    closeWorkspacePicker();
+  };
+  const handleModalClose = () => {
+    if (isPickingWorkspace) {
+      closeWorkspacePicker();
+    } else {
+      handleClose();
+    }
+  };
+
   return createPortal(
     <Modal
       isOpen={true}
-      onModalClose={handleClose}
+      onModalClose={handleModalClose}
       id="upload-document-modal"
       size="lg"
     >
-      <Modal.Header onModalClose={handleClose}>{t("rack.upload")}</Modal.Header>
+      <Modal.Header onModalClose={handleModalClose}>
+        {isPickingWorkspace
+          ? t("rack.workspace.picker.title")
+          : t("rack.upload")}
+      </Modal.Header>
 
       <Modal.Body>
-        <div className="d-flex flex-column gap-24">
+        {isPickingWorkspace && (
+          <div data-testid="rack-upload-workspace-picker">
+            <Workspace
+              roles={null}
+              multiple
+              onSelect={setPendingWorkspaceDocuments}
+              className="border rounded overflow-y-auto"
+            />
+          </div>
+        )}
+        <div
+          className={
+            isPickingWorkspace ? "d-none" : "d-flex flex-column gap-24"
+          }
+        >
           {/* Files Upload Section */}
           <div>
             <Dropzone multiple accept={acceptedTypes()}>
               <UploadFilesDropzone onFilesChange={handleFilesChange} />
             </Dropzone>
+          </div>
+
+          {/* Documents de l'espace documentaire */}
+          <div className="d-flex flex-column gap-8">
+            <div>
+              <Button
+                type="button"
+                color="primary"
+                variant="outline"
+                leftIcon={<IconFolder />}
+                onClick={openWorkspacePicker}
+                data-testid="rack-upload-from-workspace"
+              >
+                {t("rack.workspace.picker.open")}
+              </Button>
+            </div>
+            {workspaceDocuments.map((doc) => (
+              <DepositFileCard
+                key={doc._id}
+                name={doc.name}
+                contentType={doc.metadata?.["content-type"]}
+                extension={doc.metadata?.extension}
+                weight={customSize(doc.metadata?.size || 0, 1)}
+                previewSrc={
+                  doc.metadata?.["content-type"]?.startsWith("image")
+                    ? (odeServices.workspace().getThumbnailUrl(doc) ??
+                      undefined)
+                    : undefined
+                }
+                onDelete={() => removeWorkspaceDocument(doc._id)}
+              />
+            ))}
           </div>
 
           {/* Recipients Section */}
@@ -114,25 +202,49 @@ export const UploadDocumentModal = () => {
         </div>
       </Modal.Body>
 
-      <Modal.Footer>
-        <Button
-          type="button"
-          color="tertiary"
-          variant="ghost"
-          onClick={handleClose}
-        >
-          {t("rack.cancel")}
-        </Button>
-        <Button
-          type="button"
-          color="primary"
-          onClick={handleSubmit}
-          disabled={!isFormValid || isLoading}
-          isLoading={isLoading}
-        >
-          {t("rack.upload")}
-        </Button>
-      </Modal.Footer>
+      {isPickingWorkspace ? (
+        <Modal.Footer>
+          <Button
+            type="button"
+            color="tertiary"
+            variant="ghost"
+            onClick={closeWorkspacePicker}
+          >
+            {t("rack.cancel")}
+          </Button>
+          <Button
+            type="button"
+            color="primary"
+            onClick={confirmWorkspacePicker}
+            disabled={pendingWorkspaceDocuments.length === 0}
+            data-testid="rack-upload-workspace-picker-add"
+          >
+            {t("rack.workspace.picker.add", {
+              count: pendingWorkspaceDocuments.length,
+            })}
+          </Button>
+        </Modal.Footer>
+      ) : (
+        <Modal.Footer>
+          <Button
+            type="button"
+            color="tertiary"
+            variant="ghost"
+            onClick={handleClose}
+          >
+            {t("rack.cancel")}
+          </Button>
+          <Button
+            type="button"
+            color="primary"
+            onClick={handleSubmit}
+            disabled={!isFormValid || isLoading}
+            isLoading={isLoading}
+          >
+            {t("rack.upload")}
+          </Button>
+        </Modal.Footer>
+      )}
     </Modal>,
     document.getElementById("portal") as HTMLElement,
   );

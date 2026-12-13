@@ -22,11 +22,20 @@ export const useUploadActions = () => {
     handleRemoveRecipient,
   } = useUploadSearch();
 
-  const { uploadedFiles, handleFilesChange, clearFiles } = useUploadDocuments();
+  const {
+    uploadedFiles,
+    handleFilesChange,
+    workspaceDocuments,
+    addWorkspaceDocuments,
+    removeWorkspaceDocument,
+    clearFiles,
+  } = useUploadDocuments();
   const postMutation = usePostRackDocuments();
   const fetchGroupUsers = useGroupUsersFetcher();
 
-  const isFormValid = uploadedFiles.length > 0 && selectedRecipients.length > 0;
+  const isFormValid =
+    uploadedFiles.length + workspaceDocuments.length > 0 &&
+    selectedRecipients.length > 0;
 
   const expandGroupsToUserIds = useCallback(
     async (recipients: typeof selectedRecipients): Promise<string[]> => {
@@ -69,6 +78,9 @@ export const useUploadActions = () => {
 
     await postMutation.mutateAsync({
       files: uploadedFiles as unknown as File[],
+      workspaceDocumentIds: workspaceDocuments
+        .map((doc) => doc._id)
+        .filter((id): id is string => !!id),
       recipients: expandedRecipients,
     });
 
@@ -79,6 +91,7 @@ export const useUploadActions = () => {
     expandGroupsToUserIds,
     selectedRecipients,
     uploadedFiles,
+    workspaceDocuments,
     postMutation,
     handleClose,
     navigate,
@@ -96,6 +109,9 @@ export const useUploadActions = () => {
     // Files
     uploadedFiles,
     handleFilesChange,
+    workspaceDocuments,
+    addWorkspaceDocuments,
+    removeWorkspaceDocument,
     // Recipients
     selectedRecipients,
     handleRemoveRecipient,

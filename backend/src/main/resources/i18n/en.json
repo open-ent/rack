@@ -145,5 +145,11 @@
   "rack.toast.uploaded": "File(s) sent successfully",
   "rack.trash.empty.text": "No files in the bin for now.",
   "rack.trash.empty.title": "Nothing here!",
-  "rack.upload": "File in a rack"
+  "rack.upload": "File in a rack",
+  "rack.workspace.picker.open": "Choose from My documents",
+  "rack.workspace.picker.title": "Choose from My documents",
+  "rack.workspace.picker.add": "Add ([[count]])",
+  "rack.workspace.document.not.readable": "You do not have access to one of the selected documents: nothing was dropped off",
+  "rack.toast.workspace.failed": "The documents from your workspace could not be dropped off",
+  "rack.toast.workspace.partial": "[[failed]] drop-off(s) of workspace documents failed (recipient not found or storage full)"
 }

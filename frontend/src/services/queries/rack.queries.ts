@@ -113,17 +113,48 @@ export const usePostRackDocuments = () => {
   const { t } = useTranslation(appCode);
 
   return useMutation({
-    mutationFn: (data: {
+    mutationFn: async (data: {
       files: File[];
+      /** Documents choisis dans l'espace documentaire (identifiants). */
+      workspaceDocumentIds?: string[];
       recipients: string[];
       application?: string;
-    }) => rackService.postRacks(data),
+    }) => {
+      const workspaceIds = data.workspaceDocumentIds ?? [];
+      const [, fromWorkspace] = await Promise.all([
+        data.files.length > 0
+          ? rackService.postRacks(data)
+          : Promise.resolve([]),
+        workspaceIds.length > 0
+          ? rackService.postRackFromWorkspace({
+              documentIds: workspaceIds,
+              recipients: data.recipients,
+            })
+          : Promise.resolve(undefined),
+      ]);
+      if (fromWorkspace && fromWorkspace.failure > 0) {
+        throw new Error(
+          fromWorkspace.success > 0
+            ? t("rack.toast.workspace.partial", {
+                failed: fromWorkspace.failure,
+              })
+            : t("rack.toast.workspace.failed"),
+        );
+      }
+    },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["rack", "documents"] });
       toast.success(t("rack.toast.uploaded"));
     },
     onError: (error) => {
-      toast.error(error?.message || t("rack.toast.error"));
+      queryClient.invalidateQueries({ queryKey: ["rack", "documents"] });
+      // Un refus du serveur porte une clé de traduction (ex. document illisible).
+      const message = error?.message;
+      toast.error(
+        message?.startsWith("rack.")
+          ? t(message)
+          : message || t("rack.toast.error"),
+      );
     },
   });
 };

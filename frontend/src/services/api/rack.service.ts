@@ -113,6 +113,20 @@ export const rackService = {
       }),
     );
   },
+  /**
+   * Dépose des documents de l'espace documentaire dans le casier des destinataires (le serveur
+   * copie chaque fichier). Réponse : nombre de dépôts réussis et échoués (document × destinataire).
+   */
+  postRackFromWorkspace: (data: {
+    documentIds: string[];
+    recipients: string[];
+  }): Promise<DepositResult> =>
+    unwrap(
+      odeServices.http().post<DepositResult>("/rack/workspace", {
+        ids: data.documentIds,
+        users: data.recipients,
+      }),
+    ),
   searchUsersV2: async (): Promise<ListUsersResponseDto> => {
     const response = await unwrap(
       odeServices.http().get(`/communication/visible/search`, {}),
@@ -145,6 +159,8 @@ export const rackService = {
     return { users, groups };
   },
 };
+
+export type DepositResult = { success: number; failure: number };
 
 export type SearchUsersV2Result =
   | {
