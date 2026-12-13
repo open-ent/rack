@@ -2,6 +2,7 @@ import { ImageEditor, UploadCard } from "@open-ent/react";
 import { customSize } from "@open-ent/utilities";
 import { useDropzoneContext } from "@open-ent/react";
 import { useEffect, useRef, useState, useCallback } from "react";
+import { DepositFileCard } from "./DepositFileCard";
 
 interface UploadFilesDropzoneProps {
   onFilesChange: (files: File[]) => void;
@@ -97,6 +98,21 @@ export const UploadFilesDropzone = ({
         <div className="d-flex flex-column gap-8">
           {files.map((file) => {
             const item = renderItem(file);
+
+            // L'UploadCard du socle montre une icône d'image pour tout fichier non-image :
+            // les autres types (vidéo, son, PDF…) ont leur propre icône.
+            if (!isTypeImage(file.type)) {
+              return (
+                <DepositFileCard
+                  key={file.name}
+                  name={file.name}
+                  contentType={file.type}
+                  extension={file.name.split(".").pop()}
+                  weight={item.info.weight}
+                  onDelete={() => handleRemoveFile(file)}
+                />
+              );
+            }
 
             return (
               <UploadCard
