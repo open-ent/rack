@@ -149,8 +149,8 @@ importers:
         specifier: 23.8.1
         version: 23.8.1
       i18next-http-backend:
-        specifier: 2.4.2
-        version: 2.4.2(encoding@0.1.13)
+        specifier: 4.0.4
+        version: 4.0.4
       pdfjs-dist:
         specifier: 5.4.394
         version: 5.4.394
@@ -1550,9 +1550,6 @@ packages:
     resolution: {integrity: sha512-xrZYeimjFnVIbMYGeRpuxM8ibwvDXkDkMGYJ9Q69GfCqjvkZ0FBVeRdCUKs7wdx03D4l7Sf8p3BrBVug+MYYvA==, tarball: https://npm.pkg.github.com/download/@open-ent/context-help/0.1.0/7058bc8c212a98dc41419f88df4558107bb36b8e}
     peerDependencies:
       react: ^18.0.0 || ^19.0.0
-    peerDependenciesMeta:
-      react:
-        optional: true
 
   '@open-ent/context-help@2.5.30-patched':
     resolution: {integrity: sha512-DYVbOQXpCjrDYwo6SMf4VUyYq3OHtIW8OlzKz/FIpvircNODhkJzltFuQSGNjubcFR6xBpaw+aPwV7MYl4bU6Q==, tarball: https://npm.pkg.github.com/download/@open-ent/context-help/2.5.30-patched/5a228db7cd394a9a4e4aac2a71c3ab5f9cda3575}
@@ -2921,9 +2918,6 @@ packages:
     resolution: {integrity: sha512-ciiYNLfSlF9MrDqnbMdRWFiA6oizSF7kA1osPP9lRzNu0Uu+AWog1UKy7SkckiDY2irrNjeO6qLyKnXC8oxmrw==}
     engines: {node: '>=18.x'}
 
-  cross-fetch@4.0.0:
-    resolution: {integrity: sha512-e4a5N8lVvuLgAWgnCrLr2PP0YyDOTHa9H/Rj54dirp61qXnNq46m82bRhNqIA5VccJtWBvPTFRV3TtvHUKPB1g==}
-
   cross-spawn@7.0.6:
     resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
     engines: {node: '>= 8'}
@@ -3677,8 +3671,9 @@ packages:
     engines: {node: '>=18'}
     hasBin: true
 
-  i18next-http-backend@2.4.2:
-    resolution: {integrity: sha512-wKrgGcaFQ4EPjfzBTjzMU0rbFTYpa0S5gv9N/d8WBmWS64+IgJb7cHddMvV+tUkse7vUfco3eVs2lB+nJhPo3w==}
+  i18next-http-backend@4.0.4:
+    resolution: {integrity: sha512-nG9OQKvUsPiTVUBg1rCGmvmWhzxC9GOxVbGdTYyejHVMSUjutt1hiBNVSzhB/ZE7keL9Xkb880kUfhDovV5T5g==}
+    engines: {node: '>=18'}
 
   i18next@23.8.1:
     resolution: {integrity: sha512-Yhe6oiJhigSh64ev7nVVywu7vHjuUG41MRmFKNwphbkadqTL1ozZFBQISflY7/ju+gL6I/SPfI1GgWQh1yYArA==}
@@ -4296,6 +4291,7 @@ packages:
   nkeys.js@1.1.0:
     resolution: {integrity: sha512-tB/a0shZL5UZWSwsoeyqfTszONTt4k2YS0tuQioMOD180+MbombYVgzDUYHlx+gejYK6rgf08n/2Df99WY0Sxg==}
     engines: {node: '>=10.0.0'}
+    deprecated: 'Package moved. Use @nats-io/nkeys instead: https://www.npmjs.com/package/@nats-io/nkeys'
 
   node-fetch@2.7.0:
     resolution: {integrity: sha512-c4FRfUm/dbcWZ7U+1Wq0AwCyFL+3nt2bEw05wfxSz+DWpWsitgmSgYmy2dQdWyKC1694ELPqMs/YzUSNozLt8A==}
@@ -7158,7 +7154,7 @@ snapshots:
       - supports-color
 
   '@open-ent/context-help@0.1.0(react@18.3.1)':
-    optionalDependencies:
+    dependencies:
       react: 18.3.1
 
   '@open-ent/context-help@2.5.30-patched(react@18.3.1)':
@@ -8736,12 +8732,6 @@ snapshots:
       '@types/luxon': 3.6.2
       luxon: 3.6.1
 
-  cross-fetch@4.0.0(encoding@0.1.13):
-    dependencies:
-      node-fetch: 2.7.0(encoding@0.1.13)
-    transitivePeerDependencies:
-      - encoding
-
   cross-spawn@7.0.6:
     dependencies:
       path-key: 3.1.1
@@ -9570,11 +9560,7 @@ snapshots:
 
   husky@9.1.7: {}
 
-  i18next-http-backend@2.4.2(encoding@0.1.13):
-    dependencies:
-      cross-fetch: 4.0.0(encoding@0.1.13)
-    transitivePeerDependencies:
-      - encoding
+  i18next-http-backend@4.0.4: {}
 
   i18next@23.8.1:
     dependencies:
